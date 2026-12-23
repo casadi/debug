@@ -1,0 +1,81 @@
+name: macos-15-intel libomp without Homebrew bottles
+
+on: [push, workflow_dispatch]
+
+env:
+  WHL_URL: https://github.com/casadi/casadi/releases/download/nightly-issue_3219/casadi-3.8.2.dev%2Bissue.3219-cp311-abi3-macosx_11_0_x86_64.macosx_11_0_intel.whl
+  CASADI_SHA: 425acaab9e6db74bed5309759cc7ad8a97b2ff19
+
+jobs:
+  conda-llvm-openmp:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: casadi/casadi
+          ref: ${{ env.CASADI_SHA }}
+          sparse-checkout: |
+            test/python
+            misc
+      - uses: conda-incubator/setup-miniconda@77236efeba76d591229f44c36f2469426cc33dec
+        with:
+          python-version: "3.12"
+          activate-environment: py3.12
+          auto-update-conda: true
+          channels: pkgs/main, conda-forge, conda-forge/label/python_rc
+      - run: conda install -y pip
+        shell: bash -el {0}
+      - name: Install libomp from conda-forge
+        run: |
+          time conda install -y -c conda-forge llvm-openmp
+          ls -la $CONDA_PREFIX/lib/libomp* $CONDA_PREFIX/include/omp*.h
+          otool -L $CONDA_PREFIX/lib/libomp.dylib
+          otool -D $CONDA_PREFIX/lib/libomp.dylib
+        shell: bash -el {0}
+      - name: Set up OpenMP environment variables for macOS
+        run: |
+          LIBOMP_PREFIX=$CONDA_PREFIX
+          echo "LDFLAGS=-L${LIBOMP_PREFIX}/lib -Wl,-rpath,${LIBOMP_PREFIX}/lib" >> $GITHUB_ENV
+          echo "CPPFLAGS=-I${LIBOMP_PREFIX}/include" >> $GITHUB_ENV
+        shell: bash -el {0}
+      - name: Standalone OpenMP smoke test (same flags as function.py)
+        run: |
+          cat > omp.c <<'C'
+          #include <omp.h>
+          #include <stdio.h>
+          int main(void) {
+            int n = 0;
+            #pragma omp parallel num_threads(2) reduction(+:n)
+            n += 1;
+            printf("threads=%d max=%d\n", n, omp_get_max_threads());
+            return n == 2 ? 0 : 1;
+          }
+          C
+          clang -std=c99 -Xpreprocessor -fopenmp $CPPFLAGS $LDFLAGS -lomp -Wno-pedantic omp.c -o omp
+          otool -L omp
+          ./omp
+        shell: bash -el {0}
+      - name: Install casadi wheel
+        run: |
+          mkdir -p whl
+          WHL=$(basename "$WHL_URL" | sed 's/%2B/+/g')
+          curl -fsSL -o "whl/$WHL" "$WHL_URL"
+          pip install numpy scipy "whl/$WHL"
+          python -c "import casadi; print(casadi.__version__)"
+        shell: bash -el {0}
+      - name: test_codegen_thread_safe (exercises openmp map codegen)
+        run: |
+          cd test/python
+          python function.py Functiontests.test_codegen_thread_safe --run_slow
+        shell: bash -el {0}
+
+  brew-no-upgrade:
+    runs-on: macos-15-intel
+    timeout-minutes: 40
+    steps:
+      - name: brew install libomp without upgrading cmake
+        run: |
+          cmake --version
+          time HOMEBREW_NO_INSTALL_UPGRADE=1 HOMEBREW_NO_AUTO_UPDATE=1 brew install libomp
+          ls -la $(brew --prefix libomp)/lib
