@@ -7,7 +7,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        locking: ["OFF", "ON"]
+        locking: ["thread16"]
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 45
     steps:
@@ -20,12 +20,10 @@ jobs:
         run: |
           sudo apt-get install -y -q gfortran >/dev/null
           git clone -q --depth 1 -b 0.3.24.mod https://github.com/jgillis/OpenBLAS.git ob
-          extra=""
-          [ "${{ matrix.locking }}" = ON ] && extra="-DUSE_LOCKING=ON"
           cmake -S ob -B ob/build -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
-            -DTARGET=ARMV8 -DDYNAMIC_ARCH=OFF -DUSE_THREAD=OFF $extra \
+            -DTARGET=ARMV8 -DDYNAMIC_ARCH=OFF -DUSE_THREAD=ON -DNUM_THREADS=16 \
             -DBUILD_SINGLE=ON -DBUILD_DOUBLE=ON -DBUILD_COMPLEX=ON -DBUILD_COMPLEX16=ON -DUSE_OPENMP=OFF > cfg.log
-          grep -i "locking\|USE_THREAD" ob/build/CMakeCache.txt || true
+          grep -i "Multi-threading" cfg.log || true
           time cmake --build ob/build -j4 > build.log 2>&1 || (tail -40 build.log; exit 1)
           find ob/build -name "libopenblas.so*" -type f
       - name: Install wheel and swap in the rebuilt OpenBLAS
@@ -40,13 +38,17 @@ jobs:
           echo "target $T"; ls -la $D/libcasadi-tp-openblas*
           cp -v $(find ob/build -name "libopenblas.so*" -type f | head -1) "$T"
           python -c "import casadi; print(casadi.__version__)"
+          python -c "import ctypes,glob,casadi,os; L=ctypes.CDLL(glob.glob(os.path.dirname(casadi.__file__)+'/libcasadi-tp-openblas.so.0')[0]); L.openblas_get_config.restype=ctypes.c_char_p; print('CONFIG', L.openblas_get_config(), 'threads', L.openblas_get_num_threads())"
       - shell: bash
         run: |
           set +e
+          for bt in default 1; do
+          if [ $bt = 1 ]; then export OPENBLAS_NUM_THREADS=1; fi
           for rep in 1 2 3; do
             for mode in seq thread; do
               for obj in pycb plain; do
-                python probe/probe.py $mode $obj none 2>&1 | grep -E "^RESULT|Traceback|Error:" | sed "s/^/locking=${{ matrix.locking }} /"
+                python probe/probe.py $mode $obj none 2>&1 | grep -E "^RESULT" | sed "s/^/${{ matrix.locking }} bt=$bt /"
               done
             done
+          done
           done
