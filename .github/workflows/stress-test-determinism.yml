@@ -1,0 +1,42 @@
+name: threads stress test determinism (arm / mac intel)
+
+on: [push, workflow_dispatch]
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu-24.04-arm
+            whl: casadi-3.8.2.dev%2Bissue.3219-cp311-abi3-manylinux_2_28_aarch64.whl
+          - image: macos-15-intel
+            whl: casadi-3.8.2.dev%2Bissue.3219-cp311-abi3-macosx_11_0_x86_64.macosx_11_0_intel.whl
+          - image: ubuntu-24.04
+            whl: casadi-3.8.2.dev%2Bissue.3219-cp311-abi3-manylinux2014_x86_64.whl
+    runs-on: ${{ matrix.image }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - shell: bash
+        run: |
+          mkdir -p whl
+          WHL=$(echo "${{ matrix.whl }}" | sed 's/%2B/+/g')
+          curl -fsSL -o "whl/$WHL" "https://github.com/casadi/casadi/releases/download/nightly-issue_3219/${{ matrix.whl }}"
+          python -m pip install -q numpy "whl/$WHL"
+          python -c "import casadi; print(casadi.__version__, casadi.CasadiMeta.swig_flags())"
+      - shell: bash
+        run: |
+          set +e
+          for rep in 1 2; do
+            for mode in seq thread; do
+              for obj in pycb pycb_noexc plain; do
+                for it in itcb none; do
+                  python probe/probe.py $mode $obj $it 2>&1 | grep RESULT
+                done
+              done
+            done
+          done
