@@ -1,0 +1,52 @@
+name: aarch64 OpenBLAS USE_LOCKING vs concurrent ipopt solves
+
+on: [push, workflow_dispatch]
+
+jobs:
+  probe:
+    strategy:
+      fail-fast: false
+      matrix:
+        locking: ["OFF", "ON"]
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build OpenBLAS 0.3.24.mod as casadi does (aarch64 flags)
+        shell: bash
+        run: |
+          sudo apt-get install -y -q gfortran >/dev/null
+          git clone -q --depth 1 -b 0.3.24.mod https://github.com/jgillis/OpenBLAS.git ob
+          extra=""
+          [ "${{ matrix.locking }}" = ON ] && extra="-DUSE_LOCKING=ON"
+          cmake -S ob -B ob/build -DCMAKE_POLICY_VERSION_MINIMUM=3.5 -DBUILD_TESTING=OFF -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=ON \
+            -DTARGET=ARMV8 -DDYNAMIC_ARCH=OFF -DUSE_THREAD=OFF $extra \
+            -DBUILD_SINGLE=ON -DBUILD_DOUBLE=ON -DBUILD_COMPLEX=ON -DBUILD_COMPLEX16=ON -DUSE_OPENMP=OFF > cfg.log
+          grep -i "locking\|USE_THREAD" ob/build/CMakeCache.txt || true
+          time cmake --build ob/build -j4 > build.log 2>&1 || (tail -40 build.log; exit 1)
+          find ob/build -name "libopenblas.so*" -type f
+      - name: Install wheel and swap in the rebuilt OpenBLAS
+        shell: bash
+        run: |
+          W=casadi-3.8.2.dev%2Bissue.3219-cp311-abi3-manylinux_2_28_aarch64.whl
+          mkdir -p whl; WHL=$(echo $W | sed 's/%2B/+/g')
+          curl -fsSL -o "whl/$WHL" "https://github.com/casadi/casadi/releases/download/nightly-issue_3219/$W"
+          python -m pip install -q numpy "whl/$WHL"
+          D=$(python -c "import casadi,os;print(os.path.dirname(casadi.__file__))")
+          T=$(readlink -f $D/libcasadi-tp-openblas.so.0)
+          echo "target $T"; ls -la $D/libcasadi-tp-openblas*
+          cp -v $(find ob/build -name "libopenblas.so*" -type f | head -1) "$T"
+          python -c "import casadi; print(casadi.__version__)"
+      - shell: bash
+        run: |
+          set +e
+          for rep in 1 2 3; do
+            for mode in seq thread; do
+              for obj in pycb plain; do
+                python probe/probe.py $mode $obj none 2>&1 | grep -E "^RESULT|Traceback|Error:" | sed "s/^/locking=${{ matrix.locking }} /"
+              done
+            done
+          done
