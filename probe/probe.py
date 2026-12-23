@@ -70,19 +70,18 @@ fun = opti.to_function('opti', [T], [X])
 raw = fun.find_function("solver")
 
 n = 4
+buffers = [fun.buffer() for _ in range(n)]
+def calc(i):
+  buf, trig = buffers[i]
+  Tv = np.ones((1, 1)); Xv = np.zeros((2, N + 1))
+  buf.set_arg(0, memoryview(Tv)); buf.set_res(0, memoryview(Xv))
+  trig()
+  return Xv
 if mode == "seq":
-  outs = [np.array(fun(1.0)) for _ in range(n)]
-  its = [raw.stats()["iter_count"] for _ in range(1)]
-  # stats only reflects last call in seq mode
+  outs = [calc(i) for i in range(n)]
 else:
-  buffers = [fun.buffer() for _ in range(n)]
-  def calc(i):
-    buf, trig = buffers[i]
-    Tv = np.ones((1, 1)); Xv = np.zeros((2, N + 1))
-    buf.set_arg(0, memoryview(Tv)); buf.set_res(0, memoryview(Xv))
-    trig()
-    return Xv
   outs = ThreadPool(n).map(calc, range(n))
-  its = [raw.stats(i + 1)["iter_count"] for i in range(n)]
+its = [raw.stats(i + 1)["iter_count"] for i in range(n)]
 maxdiff = max(float(np.max(np.abs(o - outs[0]))) for o in outs)
-print("RESULT", mode, objcb, itcb, "iters", its, "maxdiff %.3e" % maxdiff, "VERDICT", "SAME" if maxdiff == 0 else "DIFF")
+import os
+print("RESULT", "blas1" if os.environ.get("OPENBLAS_NUM_THREADS")=="1" else "blasN", mode, objcb, itcb, "iters", its, "maxdiff %.3e" % maxdiff, "VERDICT", "SAME" if maxdiff == 0 else "DIFF")

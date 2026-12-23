@@ -31,11 +31,12 @@ jobs:
       - shell: bash
         run: |
           set +e
-          for rep in 1 2; do
-            for mode in seq thread; do
-              for obj in pycb pycb_noexc plain; do
-                for it in itcb none; do
-                  python probe/probe.py $mode $obj $it 2>&1 | grep RESULT
+          for blas in N 1; do
+            if [ $blas = 1 ]; then export OPENBLAS_NUM_THREADS=1 VECLIB_MAXIMUM_THREADS=1 OMP_NUM_THREADS=1; fi
+            for rep in 1 2; do
+              for mode in seq thread; do
+                for obj in pycb plain; do
+                  python probe/probe.py $mode $obj none 2>&1 | grep -E "RESULT|Error"
                 done
               done
             done
