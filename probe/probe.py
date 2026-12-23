@@ -81,7 +81,10 @@ if mode == "seq":
   outs = [calc(i) for i in range(n)]
 else:
   outs = ThreadPool(n).map(calc, range(n))
-its = [raw.stats(i + 1)["iter_count"] for i in range(n)]
+def it(i):
+  try: return raw.stats(i + 1)["iter_count"]
+  except Exception: return -1
+its = [it(i) for i in range(n)]
 maxdiff = max(float(np.max(np.abs(o - outs[0]))) for o in outs)
 import os
 print("RESULT", "blas1" if os.environ.get("OPENBLAS_NUM_THREADS")=="1" else "blasN", mode, objcb, itcb, "iters", its, "maxdiff %.3e" % maxdiff, "VERDICT", "SAME" if maxdiff == 0 else "DIFF")
