@@ -1,0 +1,33 @@
+name: macos-15 test-haskell with brew ghc@9.10
+
+on: [push, workflow_dispatch]
+
+jobs:
+  test-haskell:
+    runs-on: macos-15
+    defaults:
+      run:
+        shell: bash
+    env:
+      LANG: C.UTF-8
+    steps:
+      - run: which ghcup ghc stack cabal || true; ls ~/.ghcup 2>/dev/null || true
+      - run: |
+          brew install ghc@9.10
+          echo "$(brew --prefix ghc@9.10)/bin" >> $GITHUB_PATH
+      - run: ghc --version; which runghc
+      - uses: actions/checkout@v4
+        with:
+          repository: casadi/casadi
+          ref: main
+      - run: |
+          curl -fsSL -o casadi-osx-arm64-haskell.zip https://github.com/casadi/casadi/releases/download/nightly-main/casadi-main-osx-arm64-haskell.zip
+          unzip -q casadi-osx-arm64-haskell.zip -d casadi
+      - name: Build the package library
+        run: |
+          cd casadi/haskell
+          printf 'import Distribution.Simple\nmain = defaultMain\n' > $RUNNER_TEMP/Setup.hs
+          runghc $RUNNER_TEMP/Setup.hs configure --user --builddir=$RUNNER_TEMP/hsdist
+          runghc $RUNNER_TEMP/Setup.hs build --builddir=$RUNNER_TEMP/hsdist
+      - name: Tests and examples against the unpacked zip
+        run: CASADI_HASKELL_TEST_TRACE=1 CASADI_HASKELL_CHECK_OUT=$RUNNER_TEMP/hscheck test/haskell/check.sh casadi
