@@ -1,0 +1,53 @@
+name: macOS inline linear interpolant jacobian mismatch
+
+# function.py:test_inline_linear_interpolant failed once on macos-15 (source-package,
+# casadi 84961d477a): inline jacobian off by ~1.6 vs FD reference on seeded data,
+# passes on Linux (20000 datasets, valgrind clean) and on other macOS runs.
+
+on: [push, workflow_dispatch]
+
+jobs:
+  hunt:
+    runs-on: macos-15
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [probe, probe-scribble, suite, suite-scribble]
+    steps:
+      - uses: actions/checkout@v4.1.1
+      - name: venv + nightly-main wheel + matching tests
+        run: |
+          set -eux
+          uname -a; sw_vers; sysctl -n machdep.cpu.brand_string
+          python3 -m venv /tmp/v && . /tmp/v/bin/activate
+          pip install -q --upgrade pip numpy scipy looseversion
+          URL="https://github.com/casadi/casadi/releases/download/nightly-main/casadi-3.8.2.dev%2Bmain-cp311-abi3-macosx_11_0_arm64.whl"
+          mkdir -p /tmp/whl && WHL=$(basename "$URL" | sed 's/%2B/+/g') && curl -fsSL -o "/tmp/whl/$WHL" "$URL" && pip install -q "/tmp/whl/$WHL"
+          cd /tmp && V=$(python -c "import casadi;print(casadi.__version__)") && echo "version $V"
+          SHA=${V##*.}
+          curl -fsSL -o /tmp/src.tgz "https://github.com/casadi/casadi/archive/$SHA.tar.gz"
+          mkdir -p /tmp/src && tar -xzf /tmp/src.tgz -C /tmp/src --strip-components=1
+      - name: run
+        run: |
+          set +e
+          . /tmp/v/bin/activate
+          export PYTHONUNBUFFERED=1 PYTHONFAULTHANDLER=1
+          case "${{ matrix.mode }}" in *scribble) export MallocPreScribble=1 MallocScribble=1 MallocGuardEdges=1;; esac
+          cd /tmp/src/test/python
+          case "${{ matrix.mode }}" in
+            probe*) python $GITHUB_WORKSPACE/probe.py 300 2>&1 | grep -v PluginInterface | tail -80 ;;
+            suite*)
+              for i in 1 2 3; do
+                python function.py > /tmp/run_$i.txt 2>&1; rc=$?
+                echo "== run $i rc=$rc: $(grep -aE 'test_inline_linear_interpolant .*\.\.\.' /tmp/run_$i.txt | grep -oE '(ok|FAIL|ERROR)$') | $(grep -aE '^(FAILED|OK)' /tmp/run_$i.txt)"
+                grep -aE '^(FAIL|ERROR): ' /tmp/run_$i.txt
+                grep -aA12 '^FAIL: test_inline_linear_interpolant' /tmp/run_$i.txt
+              done ;;
+          esac
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: logs-${{ matrix.mode }}
+          path: /tmp/run_*.txt
+          if-no-files-found: ignore
