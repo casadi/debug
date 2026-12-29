@@ -1,0 +1,34 @@
+name: valgrind memory pass on the coverage branch (casadi#4577)
+
+on: [push, workflow_dispatch]
+
+jobs:
+  memcheck:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4.1.1
+        with:
+          repository: casadi/casadi
+          ref: de070d5ba61309bad0fc5e70cc4df79f8c090e33
+          sparse-checkout: |
+            test
+            misc
+            docs/examples/nl_files
+            docs/examples/xml_files
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the coverage-branch wheel and valgrind
+        run: |
+          sudo apt update && sudo apt install -y valgrind
+          URL=https://github.com/casadi/casadi/releases/download/nightly-coverage/casadi-3.8.2.dev%2Bcoverage-cp311-abi3-manylinux_2_28_x86_64.whl
+          mkdir -p /tmp/whl
+          WHL=$(basename "$URL" | sed 's/%2B/+/g')
+          curl -fsSL -o "/tmp/whl/$WHL" "$URL"
+          python -m pip install numpy scipy "/tmp/whl/$WHL"
+          python -c "import casadi; print(casadi.__version__)"
+      - name: Memory pass on the suites that were red (as in binaries.yml test-python-long)
+        run: |
+          cd test
+          SKIP=$(cd python && ls *.py | grep -vE '^(daebuilder)\.py$' | tr '\n' ' ')
+          python internal/test_pytest.py python -skipfiles="$SKIP" -skipdirs="hock_schittkowski" -memcheck -passoptions="--ignore_memory_heavy"
