@@ -1,0 +1,21 @@
+name: conda-forge octave on macOS Intel - PATH + OCTAVE_HOME via GITHUB_ENV (casadi#4577)
+
+on: [push, workflow_dispatch]
+
+jobs:
+  octave:
+    runs-on: macos-15-intel
+    steps:
+      - uses: conda-incubator/setup-miniconda@77236efeba76d591229f44c36f2469426cc33dec
+        with:
+          activate-environment: octave
+      # Exactly the step proposed for binaries.yml
+      - run: |
+          conda install -y -c conda-forge octave
+          echo "$CONDA_PREFIX/bin" >> $GITHUB_PATH
+          echo "OCTAVE_HOME=$CONDA_PREFIX" >> $GITHUB_ENV
+        shell: bash -el {0}
+      - name: Non-activated shell, as the test-octave steps
+        run: |
+          octave --no-gui --no-window-system --eval "disp(version)"
+          python3 -c "import subprocess, sys; sys.exit(subprocess.run(['octave','--no-gui','--no-window-system','--eval','disp(version)']).returncode)"
