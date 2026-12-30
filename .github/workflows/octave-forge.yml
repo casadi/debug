@@ -1,0 +1,38 @@
+name: conda-forge octave on macOS - PATH-only vs activated env (casadi#4577)
+
+on: [push, workflow_dispatch]
+
+jobs:
+  octave:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [macos-15-intel, macos-15]
+    runs-on: ${{ matrix.image }}
+    steps:
+      - uses: conda-incubator/setup-miniconda@77236efeba76d591229f44c36f2469426cc33dec
+        with:
+          activate-environment: octave
+      - run: |
+          conda install -y -c conda-forge octave
+          echo "$CONDA_PREFIX/bin" >> $GITHUB_PATH
+          ls -la "$CONDA_PREFIX/bin/octave"*
+          head -c 600 "$CONDA_PREFIX/bin/octave" | cat -v | head -20
+          ls "$CONDA_PREFIX/etc/conda/activate.d" || true
+          cat "$CONDA_PREFIX"/etc/conda/activate.d/* 2>/dev/null | head -40 || true
+        shell: bash -el {0}
+      - name: PATH only (as binaries.yml now)
+        if: always()
+        run: |
+          which octave
+          octave --no-gui --no-window-system --eval "disp(version)"
+      - name: PATH only, from python subprocess (as test_octave.py)
+        if: always()
+        run: python3 -c "import subprocess; print(subprocess.run(['octave','--no-gui','--no-window-system','--eval','disp(version)']))"
+      - name: Activated env (bash -el)
+        if: always()
+        shell: bash -el {0}
+        run: |
+          which octave
+          octave --no-gui --no-window-system --eval "disp(version)"
+          python3 -c "import subprocess; print(subprocess.run(['octave','--no-gui','--no-window-system','--eval','disp(version)']))"
