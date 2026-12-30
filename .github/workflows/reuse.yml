@@ -1,0 +1,51 @@
+name: coverage helper-reuse rework of compile tests (casadi#4577)
+
+on: [push, workflow_dispatch]
+
+jobs:
+  reuse:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu-24.04
+            whl: manylinux_2_28_x86_64
+          - image: windows-2022
+            whl: win_amd64
+    runs-on: ${{ matrix.image }}
+    steps:
+      - uses: actions/checkout@v4.1.1
+        with:
+          path: probe
+      - uses: actions/checkout@v4.1.1
+        with:
+          repository: casadi/casadi
+          ref: bba7500f59fa2d61719263d54b62e6c2d0e2e1d1
+          path: casadi
+          sparse-checkout: |
+            test
+            misc
+      # As binaries.yml test-python-long: MSVC on PATH, tests under pwsh
+      - uses: jgillis/msvc-dev-cmd@codex/bump-runtime-node24
+        if: contains(matrix.image, 'windows')
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the coverage-branch wheel
+        shell: bash
+        run: |
+          URL=https://github.com/casadi/casadi/releases/download/nightly-coverage/casadi-3.8.2.dev%2Bcoverage-cp311-abi3-${{ matrix.whl }}.whl
+          mkdir -p whl
+          WHL=$(basename "$URL" | sed 's/%2B/+/g')
+          curl -fsSL -o "whl/$WHL" "$URL"
+          python -m pip install numpy scipy "whl/$WHL"
+          cp probe/overlay/function.py casadi/test/python/
+      - name: Reworked tests (run_slow)
+        if: "!contains(matrix.image, 'windows')"
+        run: cd casadi/test/python && python ../../../probe/rerun_reuse.py
+      - name: Reworked tests (run_slow)
+        if: contains(matrix.image, 'windows')
+        shell: pwsh
+        run: |
+          cd casadi/test/python
+          python ../../../probe/rerun_reuse.py
