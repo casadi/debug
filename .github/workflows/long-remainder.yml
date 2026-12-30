@@ -1,0 +1,107 @@
+name: coverage test-python-long fixes and remaining steps (casadi#4577)
+
+on: [push, workflow_dispatch]
+
+jobs:
+  long:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: ubuntu-24.04
+            whl: manylinux_2_28_x86_64
+          - image: windows-2022
+            whl: win_amd64
+          - image: macos-15
+            whl: macosx_11_0_arm64
+    runs-on: ${{ matrix.image }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v4.1.1
+        with:
+          path: probe
+      - uses: actions/checkout@v4.1.1
+        with:
+          repository: casadi/casadi
+          ref: deec996ff50dc365e5863a4cd7d1b9a90eccca76
+          path: casadi
+          sparse-checkout: |
+            test
+            misc
+            docs
+      - uses: jgillis/msvc-dev-cmd@codex/bump-runtime-node24
+        if: contains(matrix.image, 'windows')
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install the coverage-branch wheel
+        run: |
+          URL=https://github.com/casadi/casadi/releases/download/nightly-coverage/casadi-3.8.2.dev%2Bcoverage-cp311-abi3-${{ matrix.whl }}.whl
+          mkdir -p whl
+          WHL=$(basename "$URL" | sed 's/%2B/+/g')
+          curl -fsSL -o "whl/$WHL" "$URL"
+          python -m pip install numpy scipy pandas looseversion pyright ty pyrefly mypy ruff matplotlib "whl/$WHL"
+          python -c "import casadi; print(casadi.__version__, casadi.__file__)"
+      - name: Overlay the fixed test files (local commits after deec996ff5)
+        run: cp probe/overlay/*.py casadi/test/python/
+      - name: Test data (as binaries.yml)
+        run: |
+          cd casadi/test/python
+          curl -fsSLO https://github.com/casadi/testbot/releases/download/perpetual/serialize_3.5.5.zip
+          python -c "import zipfile; zipfile.ZipFile('serialize_3.5.5.zip').extractall('.')"
+          cd ../data
+          for f in VanDerPol2 VanDerPol3 vdp cstr car_t_fmu2; do curl -fsSLO https://github.com/casadi/testbot/releases/download/perpetual/$f.fmu; done
+      # pwsh on Windows: git-bash's link.exe shadows the MSVC linker
+      - name: Re-run the test-python-long failures (run_slow)
+        if: always() && !contains(matrix.image, 'windows')
+        run: cd casadi/test/python && python ../../../probe/rerun.py
+      - name: Re-run the test-python-long failures (run_slow)
+        if: always() && contains(matrix.image, 'windows')
+        shell: pwsh
+        run: |
+          cd casadi/test/python
+          python ../../../probe/rerun.py
+      - name: function.py against the installed wheel
+        if: always() && !contains(matrix.image, 'windows')
+        run: cd casadi/test/python && python function.py
+      - name: function.py against the installed wheel
+        if: always() && contains(matrix.image, 'windows')
+        shell: pwsh
+        run: |
+          cd casadi/test/python
+          python function.py
+      - name: mypy against the installed stubs
+        if: always()
+        run: cd casadi/test/python && python -m mypy --no-incremental mypy_probe.py
+      - name: stubtest against the installed stubs
+        if: always()
+        run: |
+          cd casadi/test/python
+          python -m mypy.stubtest casadi --concise --mypy-config-file stubtest_mypy.ini --allowlist stubtest_allowlist.txt --ignore-unused-allowlist > stubtest.log || true
+          grep -v 'stub does not have \*args parameter "args"' stubtest.log > stubtest_rest.log || true
+          cat stubtest_rest.log
+          test ! -s stubtest_rest.log
+      - name: ruff against the installed stubs
+        if: always()
+        run: python -m ruff check --isolated --no-cache --target-version py39 --select F,PYI,UP037,RUF036 --ignore PYI021,PYI063 "$(python -c 'import casadi, os; print(os.path.dirname(casadi.__file__))')/casadi.pyi"
+      - name: valgrind memory pass (as binaries.yml)
+        if: always() && contains(matrix.image, 'ubuntu')
+        run: |
+          sudo apt update && sudo apt install -y valgrind
+          cd casadi/test
+          python internal/test_pytest.py python -skipfiles="alltests.py nlp.py feasiblesqpmethod.py helpers.py complexity.py speed.py debug_fatrop.py mypy_probe.py" -skipdirs="hock_schittkowski" -memcheck -passoptions="--ignore_memory_heavy"
+      - name: docs/api/examples
+        if: always()
+        run: |
+          python -m pip install pydot
+          cd casadi/test
+          if [ "$RUNNER_OS" = Windows ]; then SKIP='-skipfiles=n_nodes.py matrix_expand.py dotdraw.py'; else SKIP='-skipfiles='; fi
+          python internal/test_py.py '../docs/api/examples' "$SKIP"
+      - name: docs/examples/python
+        if: always()
+        run: |
+          cd casadi/test
+          if [ "$RUNNER_OS" = Windows ]; then S="c_code_generation.py modelica_fmu_import.py nlp_codegen.py"; else S="c_code_generation.py modelica_fmu_import.py"; fi
+          python internal/test_py.py '../docs/examples/python' -skipfiles="$S"
